@@ -296,6 +296,22 @@
   .row-select, #selectAllRows{ cursor:pointer; }
   .filter-checkbox-row{ display:flex; align-items:center; gap:6px; font-weight:400; margin:2px 0; }
 
+  /* --- Drag-to-reorder columns --- */
+  th[draggable=true]{ cursor:grab; }
+  th.col-dragging, .col-toggle-row.col-dragging{ opacity:.4; }
+  th.drop-before{ box-shadow:inset 4px 0 0 #1f6feb; }
+  th.drop-after{ box-shadow:inset -4px 0 0 #1f6feb; }
+  .col-toggle-row.drop-before{ box-shadow:0 -2px 0 #1f6feb; }
+  .col-toggle-row.drop-after{ box-shadow:0 2px 0 #1f6feb; }
+  .col-pos{ width:38px; padding:3px 2px; text-align:center; border:1px solid var(--border); border-radius:5px; font-size:12.5px; flex-shrink:0; }
+  @media (pointer:coarse){
+    .col-grip{ display:none; }
+    .col-pos{ width:48px; padding:7px 2px; font-size:16px; }
+    .col-move-btn{ width:34px; height:34px; font-size:14px; }
+    .col-toggle-row{ padding:3px 0; }
+  }
+  .col-grip{ cursor:grab; color:var(--muted); padding:0 4px 0 0; user-select:none; font-size:13px; line-height:1; }
+
   .cell-note{
     min-width:450px; max-width:450px; max-height:60px; overflow:hidden;
     white-space:pre-wrap; word-break:break-word; cursor:pointer;
@@ -382,6 +398,9 @@
           <option value="date">Date</option>
           <option value="yesno">Yes / No</option>
         </select>
+      </label>
+      <label class="panel-field">Place new column
+        <select id="newColPos"></select>
       </label>
       <div class="panel-actions">
         <button type="button" class="btn btn-primary" id="createColumnBtn">Add</button>
@@ -509,6 +528,7 @@ const LS_CUSTOM_COLS = 'obgynTracker.customColumns.v1';
 const LS_COL_VIS = 'obgynTracker.columnVisibility.v1';
 const LS_COL_ORDER = 'obgynTracker.columnOrder.v1';
 const LS_SIGNALS = 'obgynTracker.signalSelections.v1';
+const LS_VIEW_FILTERS = 'obgynTracker.viewFilters.v1'; // this browser only; deliberately NOT synced
 
 // ----------------------------------------------------------------------
 // Shared sync (Google Sheet backend via Cloudflare Worker)
@@ -1069,6 +1089,44 @@ function moveColumn(id, direction) {
   renderColumnsPanel();
 }
 
+// Move one column so it sits just before/after another (used by drag-and-drop).
+function moveColumnTo(dragId, targetId, placeAfter) {
+  if (!dragId || !targetId || dragId === targetId) return;
+  const ids = allColumns().filter(c => c.id !== 'select').map(c => c.id);
+  if (ids.indexOf(dragId) === -1 || ids.indexOf(targetId) === -1) return;
+  ids.splice(ids.indexOf(dragId), 1);
+  ids.splice(ids.indexOf(targetId) + (placeAfter ? 1 : 0), 0, dragId);
+  columnOrder = ids;
+  saveColumnOrder();
+  render();
+  renderColumnsPanel();
+}
+function moveColumnToPosition(id, pos) {
+  const ids = allColumns().filter(c => c.id !== 'select').map(c => c.id);
+  const from = ids.indexOf(id);
+  const n = parseInt(pos, 10);
+  if (from === -1 || !Number.isFinite(n)) { renderColumnsPanel(); return; }
+  const to = Math.max(0, Math.min(ids.length - 1, n - 1));
+  if (to !== from) {
+    ids.splice(from, 1);
+    ids.splice(to, 0, id);
+    columnOrder = ids;
+    saveColumnOrder();
+    render();
+  }
+  renderColumnsPanel();
+}
+function moveColumnToFront(id) {
+  const ids = allColumns().filter(c => c.id !== 'select').map(c => c.id);
+  if (ids.indexOf(id) <= 0) return;
+  ids.splice(ids.indexOf(id), 1);
+  ids.unshift(id);
+  columnOrder = ids;
+  saveColumnOrder();
+  render();
+  renderColumnsPanel();
+}
+
 function getSortValue(colId, p) {
   if (colId === 'signal') return getSignal(p);
   const custom = customColumns.find(cc => cc.id === colId);
@@ -1403,11 +1461,12 @@ function renderHeader() {
   theadRow.innerHTML = cols.map(c => {
     if (c.id === 'select') return `<th class="col-select">${c.headCell()}</th>`;
     const indicator = c.sortable && sortKey === c.id ? (sortAsc ? ' ▲' : ' ▼') : '';
-    return `<th ${c.sortable ? `data-key="${escAttr(c.id)}"` : ''}>${escHtml(c.label)}${indicator}</th>`;
+    return `<th ${c.sortable ? `data-key="${escAttr(c.id)}"` : ''} data-colid="${escAttr(c.id)}" draggable="true" title="Click to sort · drag to move">${escHtml(c.label)}${indicator}</th>`;
   }).join('');
 }
 
 function render() {
+  saveViewFilters();
   let rows = currentFilteredRows();
   rows.sort((a,b) => {
     let av = getSortValue(sortKey, a);
@@ -1582,12 +1641,15 @@ function renderColumnsPanel() {
   const panel = document.getElementById('columnsPanel');
   const toggleable = allColumns().filter(c => !c.alwaysVisible);
   panel.innerHTML = toggleable.map((c, i) => `
-    <div class="col-toggle-row">
+    <div class="col-toggle-row" draggable="true" data-colid="${escAttr(c.id)}">
+      <input type="number" class="col-pos" inputmode="numeric" min="1" max="${toggleable.length}" value="${i + 1}" data-pos="${escAttr(c.id)}" title="Position — type a new number to move this column" aria-label="Position of ${escAttr(c.label)}">
+      <span class="col-grip" title="Drag to move">⠿</span>
       <label class="col-toggle">
         <input type="checkbox" data-colvis="${escAttr(c.id)}" ${columnVisibility[c.id] !== false ? 'checked' : ''}>
         ${escHtml(c.label)}
       </label>
       <span class="col-reorder">
+        <button type="button" class="col-move-btn" data-movefront="${escAttr(c.id)}" title="Move to front" ${i === 0 ? 'disabled' : ''}>⇤</button>
         <button type="button" class="col-move-btn" data-move="${escAttr(c.id)}" data-dir="-1" title="Move left" ${i === 0 ? 'disabled' : ''}>◀</button>
         <button type="button" class="col-move-btn" data-move="${escAttr(c.id)}" data-dir="1" title="Move right" ${i === toggleable.length - 1 ? 'disabled' : ''}>▶</button>
       </span>
@@ -1610,6 +1672,7 @@ document.getElementById('columnsBtn').addEventListener('click', (e) => {
   toggleMenu('columnsPanel', ['addColumnPanel', 'filtersPanel']);
 });
 document.getElementById('columnsPanel').addEventListener('change', (e) => {
+  if (e.target.dataset.pos) { moveColumnToPosition(e.target.dataset.pos, e.target.value); return; }
   if (!e.target.dataset.colvis) return;
   if (e.target.id === 'showAllColsBtn') return;
   columnVisibility[e.target.dataset.colvis] = e.target.checked;
@@ -1632,13 +1695,83 @@ document.getElementById('columnsPanel').addEventListener('click', (e) => {
     renderColumnsPanel();
     return;
   }
+  const frontBtn = e.target.closest('[data-movefront]');
+  if (frontBtn) {
+    moveColumnToFront(frontBtn.dataset.movefront);
+    return;
+  }
   const moveBtn = e.target.closest('[data-move]');
   if (moveBtn) {
     moveColumn(moveBtn.dataset.move, parseInt(moveBtn.dataset.dir, 10));
   }
 });
 
+// --- Drag-and-drop column reordering (table headers and the Columns panel) ---
+var dragColId = null;
+function clearDropMarks(root) {
+  root.querySelectorAll('.drop-before, .drop-after, .col-dragging').forEach(n => n.classList.remove('drop-before', 'drop-after', 'col-dragging'));
+}
+function wireColumnDrag(root, itemSelector, axis) {
+  const sideOf = (e, item) => {
+    const r = item.getBoundingClientRect();
+    return axis === 'x' ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+  };
+  root.addEventListener('dragstart', (e) => {
+    const item = e.target.closest && e.target.closest(itemSelector);
+    if (!item || !item.dataset.colid) return;
+    dragColId = item.dataset.colid;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', dragColId);
+    item.classList.add('col-dragging');
+  });
+  root.addEventListener('dragover', (e) => {
+    if (!dragColId) return;
+    const item = e.target.closest(itemSelector);
+    if (!item || !item.dataset.colid) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const after = sideOf(e, item);
+    root.querySelectorAll('.drop-before, .drop-after').forEach(n => n.classList.remove('drop-before', 'drop-after'));
+    if (item.dataset.colid !== dragColId) item.classList.add(after ? 'drop-after' : 'drop-before');
+  });
+  root.addEventListener('drop', (e) => {
+    if (!dragColId) return;
+    const item = e.target.closest(itemSelector);
+    if (!item || !item.dataset.colid) return;
+    e.preventDefault();
+    const id = dragColId, after = sideOf(e, item);
+    dragColId = null;
+    clearDropMarks(root);
+    moveColumnTo(id, item.dataset.colid, after);
+  });
+  root.addEventListener('dragend', () => { dragColId = null; clearDropMarks(root); });
+}
+wireColumnDrag(document.getElementById('theadRow'), 'th[data-colid]', 'x');
+wireColumnDrag(document.getElementById('columnsPanel'), '.col-toggle-row', 'y');
+
+(function () {
+  const panel = document.getElementById('columnsPanel');
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.dataset && e.target.dataset.pos) { e.preventDefault(); e.target.blur(); }
+  });
+  const setDrag = (e, on) => {
+    if (!e.target.dataset || !e.target.dataset.pos) return;
+    const row = e.target.closest('.col-toggle-row');
+    if (row) row.draggable = on;
+  };
+  panel.addEventListener('focusin', (e) => setDrag(e, false));
+  panel.addEventListener('focusout', (e) => setDrag(e, true));
+})();
+
 // --- Add column panel ---
+function fillNewColPos() {
+  const sel = document.getElementById('newColPos');
+  const cols = allColumns().filter(c => c.id !== 'select');
+  sel.innerHTML = `<option value="__end">At the end</option><option value="__start">At the start</option>` +
+    cols.map(c => `<option value="${escAttr(c.id)}">After: ${escHtml(c.label)}</option>`).join('');
+}
+fillNewColPos();
+document.getElementById('addColumnBtn').addEventListener('click', fillNewColPos);
 document.getElementById('addColumnBtn').addEventListener('click', (e) => {
   e.stopPropagation();
   toggleMenu('addColumnPanel', ['columnsPanel', 'filtersPanel']);
@@ -1653,8 +1786,18 @@ document.getElementById('createColumnBtn').addEventListener('click', () => {
   const label = nameInput.value.trim();
   if (!label) { nameInput.focus(); return; }
   const id = 'custom_' + label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') + '_' + Date.now().toString(36);
+  const pos = document.getElementById('newColPos').value;
   customColumns.push({ id, label, type: typeSelect.value });
   saveCustomColumns();
+  if (pos && pos !== '__end') {
+    const ids = allColumns().filter(c => c.id !== 'select' && c.id !== id).map(c => c.id);
+    const at = ids.indexOf(pos);
+    if (pos === '__start') ids.unshift(id);
+    else if (at === -1) ids.push(id);
+    else ids.splice(at + 1, 0, id);
+    columnOrder = ids;
+    saveColumnOrder();
+  }
   columnVisibility[id] = true;
   saveColumnVisibility();
   nameInput.value = '';
@@ -1740,6 +1883,32 @@ document.getElementById('importFile').addEventListener('change', (e) => {
   e.target.value = '';
 });
 
+// --- Remember filters between sessions ---
+// Saved per browser only (not synced), so you and your wife each keep your own view.
+var viewFiltersReady = false;
+const VIEW_FILTER_FIELDS = { search: 'value', signalFilter: 'value', tierFilter: 'value', doFilter: 'checked', do10Filter: 'checked', do20Filter: 'checked', do50Filter: 'checked' };
+function saveViewFilters() {
+  if (!viewFiltersReady) return;
+  const state = { columnFilters };
+  Object.entries(VIEW_FILTER_FIELDS).forEach(([id, prop]) => { state[id] = document.getElementById(id)[prop]; });
+  saveJSON(LS_VIEW_FILTERS, state);
+}
+function restoreViewFilters() {
+  const saved = loadJSON(LS_VIEW_FILTERS, null);
+  if (saved) {
+    Object.entries(VIEW_FILTER_FIELDS).forEach(([id, prop]) => {
+      if (saved[id] === undefined) return;
+      const el = document.getElementById(id);
+      el[prop] = saved[id];
+      if (el.tagName === 'SELECT' && el.selectedIndex === -1) el.selectedIndex = 0;
+    });
+    Object.assign(columnFilters, saved.columnFilters || {});
+    updateFiltersButtonLabel();
+  }
+  viewFiltersReady = true;
+}
+restoreViewFilters();
+
 if (Object.keys(rowDataStore).length || customColumns.length) markSaved();
 render();
 initSync();</script>
@@ -1814,4 +1983,3 @@ try {
 </script>
 </body>
 </html>
-
