@@ -313,8 +313,9 @@
   .col-grip{ cursor:grab; color:var(--muted); padding:0 4px 0 0; user-select:none; font-size:13px; line-height:1; }
 
   .cell-note{
-    min-width:450px; max-width:450px; max-height:60px; overflow:hidden;
-    white-space:pre-wrap; word-break:break-word; cursor:pointer;
+    /* No height cap: the row grows so the whole note is always visible. */
+    min-width:450px; max-width:450px;
+    white-space:pre-wrap; overflow-wrap:anywhere; cursor:pointer;
     padding:5px 7px; border:1px solid var(--border); border-radius:5px; background:#fff;
     font-size:12.5px; line-height:1.4;
   }
@@ -602,6 +603,55 @@ function getDataMutable(key) {
   if (!rowDataStore[key]) rowDataStore[key] = defaultRowData();
   if (!rowDataStore[key].custom) rowDataStore[key].custom = {};
   return rowDataStore[key];
+}
+
+// ----------------------------------------------------------------------
+// Auto-adjusting ranks
+// ----------------------------------------------------------------------
+// Giving a program a rank works like inserting it into an ordered list:
+//  - the spot it used to hold (if any) is closed up, then
+//  - whoever holds the new spot moves down one, and so on until a free spot.
+// Clearing a rank closes the gap it leaves. Returns the rank actually saved.
+function rankOf(key) {
+  const n = parseInt((rowDataStore[key] || {}).rank, 10);
+  return n >= 1 ? n : null;
+}
+function setRank(key, value) {
+  const parsed = Math.round(parseFloat(value));
+  const newRank = Number.isFinite(parsed) ? Math.max(1, parsed) : null;
+  const oldRank = rankOf(key);
+  const entry = getDataMutable(key);
+  if (newRank !== null && newRank === oldRank) { entry.rank = String(newRank); return entry.rank; }
+
+  const others = PROGRAMS.map(signalKey).filter(k => k !== key && rankOf(k) !== null);
+
+  // Close up the old spot when clearing or moving down (unless it was a tie).
+  if (oldRank !== null && (newRank === null || newRank > oldRank) && !others.some(k => rankOf(k) === oldRank)) {
+    others.forEach(k => {
+      const n = rankOf(k);
+      if (n > oldRank && (newRank === null || n <= newRank)) rowDataStore[k].rank = String(n - 1);
+    });
+  }
+
+  // Make room at the new spot, stopping at the first free rank.
+  if (newRank !== null) {
+    let taken = newRank;
+    others.filter(k => rankOf(k) >= newRank).sort((a, b) => rankOf(a) - rankOf(b)).forEach(k => {
+      if (rankOf(k) <= taken) rowDataStore[k].rank = String(++taken);
+      else taken = rankOf(k);
+    });
+  }
+
+  entry.rank = newRank === null ? '' : String(newRank);
+  return entry.rank;
+}
+// Update the rank boxes on screen without rebuilding the table, so the cursor
+// stays put while ranks are being typed.
+function refreshRankInputs() {
+  tbody.querySelectorAll('.cell-input[data-colid="rank"]').forEach(el => {
+    el.value = (rowDataStore[el.dataset.key] || {}).rank || '';
+  });
+  if (map) updateSignalMarkers(); // map popups show ranks too
 }
 
 const saveStatusEl = document.getElementById('saveStatus');
@@ -1008,7 +1058,7 @@ function inputCellHtml(p, colId, type, isCustom, extraAttrs) {
 function expandableTextCellHtml(p, colId, label) {
   const data = getData(p);
   const val = data.custom[colId] || '';
-  return `<div class="cell-note" data-key="${escAttr(signalKey(p))}" data-colid="${escAttr(colId)}" data-label="${escAttr(label)}" title="Click to expand">${val ? escHtml(val) : '<span style="color:#9aa0a6">—</span>'}</div>`;
+  return `<div class="cell-note" data-key="${escAttr(signalKey(p))}" data-colid="${escAttr(colId)}" data-label="${escAttr(label)}" title="Click to edit">${val ? escHtml(val) : '<span style="color:#9aa0a6">—</span>'}</div>`;
 }
 
 function signalCellHtml(p) {
@@ -1022,7 +1072,7 @@ const BUILTIN_COLUMNS = [
     headCell: () => `<input type="checkbox" id="selectAllRows" title="Select all visible rows">`,
     cell: (p) => `<input type="checkbox" class="row-select" data-key="${escAttr(signalKey(p))}" ${selectedRows.has(signalKey(p)) ? 'checked' : ''}>` },
   { id: 'signal', label: 'Signal', sortable: true, cellClass: 'signal-cell', cell: (p) => signalCellHtml(p) },
-  { id: 'rank', label: 'Rank', sortable: true, editable: true, fieldType: 'number', cell: (p) => inputCellHtml(p, 'rank', 'number', false, 'placeholder="—" step="1"') },
+  { id: 'rank', label: 'Rank', sortable: true, editable: true, fieldType: 'number', cell: (p) => inputCellHtml(p, 'rank', 'number', false, 'placeholder="—" min="1" step="1"') },
   { id: 'name', label: 'Program Name', sortable: true, cell: (p) => escHtml(p.name) },
   { id: 'city', label: 'City / State', sortable: true, cell: (p) => `${escHtml(p.city)}, ${escHtml(p.state)}` },
   { id: 'dist_mi', label: 'Approx. Straight-Line Distance', sortable: true, cell: (p) => `${p.dist_mi} mi` },
@@ -1575,8 +1625,13 @@ tbody.addEventListener('change', (e) => {
     const key = el.dataset.key;
     const colId = el.dataset.colid;
     const isBuiltin = el.dataset.builtin === '1';
-    const entry = getDataMutable(key);
-    if (isBuiltin) entry[colId] = el.value; else entry.custom[colId] = el.value;
+    if (isBuiltin && colId === 'rank') {
+      setRank(key, el.value);
+      refreshRankInputs();
+    } else {
+      const entry = getDataMutable(key);
+      if (isBuiltin) entry[colId] = el.value; else entry.custom[colId] = el.value;
+    }
     saveRowData();
     if (sortKey === colId) render();
   }
@@ -1823,7 +1878,14 @@ document.getElementById('bulkApplyBtn').addEventListener('click', () => {
   if (!colId || !valueEl || selectedRows.size === 0) return;
   const col = editableColumns().find(c => c.id === colId);
   const isBuiltin = !col.custom;
-  selectedRows.forEach(key => {
+  if (colId === 'rank') {
+    // Ranks are unique, so selected programs take consecutive spots
+    // starting at the entered number, in the order they were selected.
+    const keys = [...selectedRows];
+    const start = Math.round(parseFloat(valueEl.value));
+    keys.forEach(key => setRank(key, ''));
+    if (Number.isFinite(start)) keys.forEach((key, i) => setRank(key, Math.max(1, start) + i));
+  } else selectedRows.forEach(key => {
     const entry = getDataMutable(key);
     if (isBuiltin) entry[colId] = valueEl.value; else entry.custom[colId] = valueEl.value;
   });
