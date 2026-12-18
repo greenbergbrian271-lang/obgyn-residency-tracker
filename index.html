@@ -354,6 +354,7 @@
     font-size:12.5px; line-height:1.4;
   }
 
+  .cell-note.cell-note-sm{ min-width:220px; max-width:220px; }
   .cell-note:hover{ background:#f2f6ff; border-color:#8ba6d9; }
 </style>
 </head>
@@ -1227,10 +1228,10 @@ function inputCellHtml(p, colId, type, isCustom, extraAttrs) {
   return `<input type="${type}" class="cell-input" data-key="${escAttr(signalKey(p))}" data-colid="${escAttr(colId)}" data-builtin="${isCustom ? 0 : 1}" ${extraAttrs || ''} value="${escAttr(val)}">`;
 }
 
-function expandableTextCellHtml(p, colId, label) {
+function expandableTextCellHtml(p, colId, label, extraClass) {
   const data = getData(p);
   const val = data.custom[colId] || '';
-  return `<div class="cell-note" data-key="${escAttr(signalKey(p))}" data-colid="${escAttr(colId)}" data-label="${escAttr(label)}" title="Click to edit">${val ? escHtml(val) : '<span style="color:#9aa0a6">—</span>'}</div>`;
+  return `<div class="cell-note${extraClass ? ' ' + extraClass : ''}" data-key="${escAttr(signalKey(p))}" data-colid="${escAttr(colId)}" data-label="${escAttr(label)}" title="Click to edit">${val ? escHtml(val) : '<span style="color:#9aa0a6">—</span>'}</div>`;
 }
 
 function signalCellHtml(p) {
@@ -1275,6 +1276,10 @@ function customColumnDefs() {
       // cell and popup editor. Other text columns remain normal-sized text inputs.
       if (cc.type === 'text' && cc.label.trim() === 'Notes') {
         return expandableTextCellHtml(p, cc.id, cc.label);
+      }
+      // The interview comparison columns wrap too, in a narrower box.
+      if (cc.type === 'text' && cc.id.startsWith('iv_')) {
+        return expandableTextCellHtml(p, cc.id, cc.label, 'cell-note-sm');
       }
 
       return inputCellHtml(p, cc.id, 'text', true);
