@@ -89,6 +89,8 @@
     margin-top:2px;
     opacity:0.92;
   }
+  .map-bar{ padding:8px 20px; background:var(--panel); border-bottom:1px solid var(--border); }
+  body.map-collapsed #map{ display:none; }
   #map{
     height:60vh;
     width:100%;
@@ -351,6 +353,9 @@
   <div class="summary-cards" id="summaryCards"></div>
 </div>
 
+<div class="map-bar">
+  <button type="button" class="btn" id="mapToggleBtn" aria-controls="map" aria-expanded="true">Hide map ▴</button>
+</div>
 <div id="map"></div>
 
 <div class="controls">
@@ -502,6 +507,7 @@ function focusProgram(name, city) {
     setMarkerFocus(lastFocusedMarker, false);
   }
 
+  setMapCollapsed(false); // clicking a row to locate it opens the map
   map.flyTo(m.getLatLng(), Math.max(map.getZoom(), 9), { duration: 0.6 });
   m.openPopup();
   setMarkerFocus(m, true);
@@ -510,6 +516,23 @@ function focusProgram(name, city) {
   // Scroll the map into view in case the user clicked from far down the table
   document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
+
+// Collapsible map. Remembered per browser only (not synced), like the view filters.
+const LS_MAP_COLLAPSED = 'obgynTracker.mapCollapsed.v1';
+function setMapCollapsed(collapsed) {
+  if (document.body.classList.contains('map-collapsed') === collapsed) return;
+  document.body.classList.toggle('map-collapsed', collapsed);
+  const btn = document.getElementById('mapToggleBtn');
+  btn.textContent = collapsed ? 'Show map ▾' : 'Hide map ▴';
+  btn.setAttribute('aria-expanded', String(!collapsed));
+  try { localStorage.setItem(LS_MAP_COLLAPSED, collapsed ? '1' : ''); } catch (err) {}
+  // Leaflet needs to re-measure after being hidden, or tiles come back grey.
+  if (!collapsed && map) map.invalidateSize();
+}
+document.getElementById('mapToggleBtn').addEventListener('click', () => {
+  setMapCollapsed(!document.body.classList.contains('map-collapsed'));
+});
+try { if (localStorage.getItem(LS_MAP_COLLAPSED) === '1') setMapCollapsed(true); } catch (err) {}
 
 // Table + summary
 const tbody = document.getElementById('tbody');
