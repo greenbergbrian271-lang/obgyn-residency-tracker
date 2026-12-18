@@ -858,6 +858,39 @@ function mergeThreeWay(base, local, remote) {
   return deepClone(local);
 }
 
+// ----------------------------------------------------------------------
+// One-time setup: interview comparison columns, placed just before Notes.
+// Fixed ids make this safe if both browsers run it at once, and the marker in
+// columnVisibility means a column deleted later on purpose is not re-added.
+// ----------------------------------------------------------------------
+const INTERVIEW_COLS_MARKER = '__interviewColsAdded';
+const INTERVIEW_COLUMNS = [
+  { id: 'iv_daily_schedule', label: 'Daily Schedule', type: 'text' },
+  { id: 'iv_call', label: 'Call', type: 'text' },
+  { id: 'iv_culture', label: 'Culture', type: 'text' },
+  { id: 'iv_family_friendly', label: 'Family Friendly', type: 'text' },
+  { id: 'iv_benefits', label: 'Benefits', type: 'text' },
+  { id: 'iv_housing', label: 'Housing', type: 'text' },
+  { id: 'iv_emr', label: 'EMR', type: 'text' },
+  { id: 'iv_nicu_level', label: 'NICU Level', type: 'select', options: ['Level I', 'Level II', 'Level III', 'Level IV'] },
+];
+function ensureInterviewColumns() {
+  if (columnVisibility[INTERVIEW_COLS_MARKER]) return false;
+  const have = new Set(customColumns.map(c => c.id));
+  const added = INTERVIEW_COLUMNS.filter(c => !have.has(c.id));
+  added.forEach(c => { customColumns.push({ ...c }); columnVisibility[c.id] = true; });
+  if (added.length) {
+    const newIds = new Set(added.map(c => c.id));
+    const ids = allColumns().filter(c => c.id !== 'select' && !newIds.has(c.id)).map(c => c.id);
+    const notes = customColumns.find(c => c.type === 'text' && c.label.trim() === 'Notes');
+    const at = notes ? ids.indexOf(notes.id) : -1;
+    ids.splice(at === -1 ? ids.length : at, 0, ...INTERVIEW_COLUMNS.map(c => c.id).filter(id => newIds.has(id)));
+    columnOrder = ids;
+  }
+  columnVisibility[INTERVIEW_COLS_MARKER] = true;
+  return true;
+}
+
 function applyStateBlob(state) {
   if (!state) return;
   if (state.rowData) rowDataStore = state.rowData;
@@ -1075,6 +1108,13 @@ async function pullStateFromServer(isInitialLoad) {
     syncInitialized = true;
     retryAttempt = 0;
 
+    // Add the interview columns to the real shared data (once), then sync.
+    if (ensureInterviewColumns()) {
+      saveCustomColumns();
+      saveColumnOrder();
+      saveColumnVisibility();
+    }
+
     renderColumnsPanel();
     renderBulkFieldOptions();
     if (!isEditingField()) render();
@@ -1224,8 +1264,9 @@ const BUILTIN_COLUMNS = [
 function customColumnDefs() {
   return customColumns.map(cc => ({
     id: cc.id, label: cc.label, sortable: true, editable: true, custom: true, fieldType: cc.type,
-    options: cc.type === 'yesno' ? YES_NO_OPTIONS : undefined,
+    options: cc.options || (cc.type === 'yesno' ? YES_NO_OPTIONS : undefined),
     cell: (p) => {
+      if (cc.options) return selectCellHtml(p, cc.id, cc.options, true);
       if (cc.type === 'yesno') return selectCellHtml(p, cc.id, YES_NO_OPTIONS, true);
       if (cc.type === 'date') return inputCellHtml(p, cc.id, 'date', true);
       if (cc.type === 'number') return inputCellHtml(p, cc.id, 'number', true);
