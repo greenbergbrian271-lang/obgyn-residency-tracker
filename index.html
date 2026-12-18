@@ -293,6 +293,15 @@
     border:1px solid var(--border); border-radius:8px; background:var(--panel);
   }
   .table-scroll table{ border:0; border-radius:0; overflow:visible; }
+  /* Program Name stays pinned on the left while scrolling sideways, wherever
+     that column sits; columns before it slide underneath. */
+  td.col-name, th.col-name{
+    position:sticky; left:0; min-width:180px;
+    box-shadow:inset -1px 0 0 var(--border), 4px 0 6px -4px rgba(0,0,0,.12);
+  }
+  td.col-name{ z-index:2; background:var(--panel); }
+  thead th.col-name{ z-index:4; box-shadow:inset -1px 0 0 var(--border), inset 0 -1px 0 var(--border), 4px 0 6px -4px rgba(0,0,0,.12); }
+  @media (max-width:600px){ td.col-name, th.col-name{ min-width:120px; max-width:140px; } }
   thead th{ z-index:3; box-shadow:inset 0 -1px 0 var(--border); }
   .cell-input{
     width:100%; min-width:90px; padding:4px 6px; border:1px solid var(--border);
@@ -1188,7 +1197,7 @@ const BUILTIN_COLUMNS = [
     cell: (p) => `<input type="checkbox" class="row-select" data-key="${escAttr(signalKey(p))}" ${selectedRows.has(signalKey(p)) ? 'checked' : ''}>` },
   { id: 'signal', label: 'Signal', sortable: true, cellClass: 'signal-cell', cell: (p) => signalCellHtml(p) },
   { id: 'rank', label: 'Rank', sortable: true, editable: true, fieldType: 'number', cell: rankCellHtml },
-  { id: 'name', label: 'Program Name', sortable: true, cell: (p) => escHtml(p.name) },
+  { id: 'name', label: 'Program Name', sortable: true, cellClass: 'col-name', cell: (p) => escHtml(p.name) },
   { id: 'city', label: 'City / State', sortable: true, cell: (p) => `${escHtml(p.city)}, ${escHtml(p.state)}` },
   { id: 'dist_mi', label: 'Approx. Straight-Line Distance', sortable: true, cell: (p) => `${p.dist_mi} mi` },
   { id: 'tier', label: 'Tier', sortable: true, cell: (p) => `<span class="tier-badge t${p.tier}">${TIER_LABELS[p.tier]}</span>` },
@@ -1627,7 +1636,7 @@ function renderHeader() {
   theadRow.innerHTML = cols.map(c => {
     if (c.id === 'select') return `<th class="col-select">${c.headCell()}</th>`;
     const indicator = c.sortable && sortKey === c.id ? (sortAsc ? ' ▲' : ' ▼') : '';
-    return `<th ${c.sortable ? `data-key="${escAttr(c.id)}"` : ''} data-colid="${escAttr(c.id)}" draggable="true" title="Click to sort · drag to move">${escHtml(c.label)}${indicator}</th>`;
+    return `<th${c.cellClass === 'col-name' ? ' class="col-name"' : ''} ${c.sortable ? `data-key="${escAttr(c.id)}"` : ''} data-colid="${escAttr(c.id)}" draggable="true" title="Click to sort · drag to move">${escHtml(c.label)}${indicator}</th>`;
   }).join('');
 }
 
